@@ -552,8 +552,34 @@ def _make_session_token() -> str:
     return secrets.token_urlsafe(32)
 
 
+SESSIONS_FILE = os.path.join(CURRENT_DIR, "sessions.json")
+
+
+def _load_sessions():
+    try:
+        with open(SESSIONS_FILE, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        now = time.time()
+        for k, v in data.items():
+            if now - float(v.get("created", 0)) < 86400 * 30:
+                _sessions[k] = v
+    except Exception:
+        pass
+
+
+def _save_sessions():
+    try:
+        with open(SESSIONS_FILE, "w", encoding="utf-8") as f:
+            json.dump(_sessions, f)
+    except Exception:
+        pass
+
+
 def _current_user(request):
-    token = request.cookies.get("session")
+    # Admin panel requests use their own cookie so an admin login in the same
+    # browser never replaces (or gets mistaken for) a normal user's session.
+    admin_ctx = request.path.startswith("/api/admin/") or request.query.get("admin") == "1"
+    token = request.cookies.get("admin_session" if admin_ctx else "session")
     if not token or token not in _sessions:
         return None
     return _sessions[token]
@@ -2407,7 +2433,7 @@ async def serve_admin(request):
 
 
 async def api_ping(request):
-    return aiohttp.web.json_response({"pong": True, "app": "JXE BR RANK GLORY", "version": "OB55"})
+    return aiohttp.web.json_response({"pong": True, "app": "KAJOL GLORY", "version": "OB55"})
 
 
 def _resolve_weekly_baseline(ch: dict, cur_t: int, cur_w: int) -> int:
@@ -2735,18 +2761,25 @@ async def api_login(request):
     if not user_rec or user_rec.get("password") != _hash_password(p):
         return aiohttp.web.json_response({"ok": False, "error": "Invalid credentials"})
     tok = _make_session_token()
-    _sessions[tok] = {"username": u, "is_admin": user_rec.get("is_admin", False)}
+    _sessions[tok] = {"username": u, "is_admin": user_rec.get("is_admin", False), "created": time.time()}
+    _save_sessions()
     resp = aiohttp.web.json_response({"ok": True, "is_admin": user_rec.get("is_admin", False)})
-    resp.set_cookie("session", tok, max_age=86400 * 7, httponly=True)
+    resp.set_cookie("session", tok, max_age=86400 * 30, httponly=True, samesite="Lax")
+    if user_rec.get("is_admin"):
+        resp.set_cookie("admin_session", tok, max_age=86400 * 30, httponly=True, samesite="Lax")
     return resp
 
 
 async def api_logout(request):
-    tok = request.cookies.get("session")
+    admin_ctx = request.query.get("admin") == "1"
+    tok = request.cookies.get("admin_session" if admin_ctx else "session")
     if tok and tok in _sessions:
         del _sessions[tok]
+        _save_sessions()
     resp = aiohttp.web.json_response({"ok": True})
-    resp.del_cookie("session")
+    resp.del_cookie("admin_session")
+    if not admin_ctx:
+        resp.del_cookie("session")
     return resp
 
 
@@ -3649,8 +3682,9 @@ async def api_admin_login(request):
             return aiohttp.web.json_response({"ok": False, "error": "Incorrect admin password"})
         token = _make_session_token()
         _sessions[token] = {"username": "__admin__", "is_admin": True, "created": time.time()}
+        _save_sessions()
         resp = aiohttp.web.json_response({"ok": True})
-        resp.set_cookie("session", token, max_age=86400, httponly=True, samesite="Lax")
+        resp.set_cookie("admin_session", token, max_age=86400 * 30, httponly=True, samesite="Lax")
         return resp
     except Exception as e:
         return aiohttp.web.json_response({"ok": False, "error": str(e)})
@@ -4013,6 +4047,7 @@ async def main():
     print_colored("        Modern Web System - Free Fire Automation        ", Colors.CYAN)
     print_colored("========================================================", Colors.MAGENTA)
 
+    _load_sessions()
     app = create_web_app()
     runner = aiohttp.web.AppRunner(app)
     await runner.setup()

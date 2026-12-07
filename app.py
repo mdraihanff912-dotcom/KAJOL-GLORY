@@ -84,6 +84,8 @@ CLAN_HISTORY_FILE = os.path.join(CURRENT_DIR, "clan_history.json")
 USERS_FILE = os.path.join(CURRENT_DIR, "users.json")
 COUPONS_FILE = os.path.join(CURRENT_DIR, "coupons.json")
 NOTICES_FILE = os.path.join(CURRENT_DIR, "notices.json")
+SHOP_FILE = os.path.join(CURRENT_DIR, "shop.json")
+DEPOSITS_FILE = os.path.join(CURRENT_DIR, "deposits.json")
 TEAMS_DIR = os.path.join(CURRENT_DIR, "teams")
 TEMPLATES_DIR = os.path.join(CURRENT_DIR, "templates")
 ASSETS_DIR = os.path.join(CURRENT_DIR, "assets")
@@ -472,6 +474,39 @@ def load_users() -> dict:
 def save_users(users: dict):
     with open(USERS_FILE, "w", encoding="utf-8") as f:
         json.dump(users, f, indent=2)
+
+
+def load_shop() -> dict:
+    shop = {"bkash": "", "nagad": "", "prices": {"1": 1, "2": 2, "3": 3, "4": 4}}
+    try:
+        with open(SHOP_FILE, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        shop["bkash"] = str(data.get("bkash", ""))
+        shop["nagad"] = str(data.get("nagad", ""))
+        for k in ("1", "2", "3", "4"):
+            if k in (data.get("prices") or {}):
+                shop["prices"][k] = max(0, int(data["prices"][k]))
+    except Exception:
+        pass
+    return shop
+
+
+def save_shop(shop: dict):
+    with open(SHOP_FILE, "w", encoding="utf-8") as f:
+        json.dump(shop, f, indent=2)
+
+
+def load_deposits() -> list:
+    try:
+        with open(DEPOSITS_FILE, "r", encoding="utf-8") as f:
+            return json.load(f)
+    except Exception:
+        return []
+
+
+def save_deposits(items: list):
+    with open(DEPOSITS_FILE, "w", encoding="utf-8") as f:
+        json.dump(items, f, indent=2)
 
 
 def load_coupons() -> dict:
@@ -2683,7 +2718,7 @@ async def api_register(request):
     users[u] = {
         "password": _hash_password(p),
         "is_admin": False,
-        "credits": 20,
+        "credits": 0,
         "guilds": [],
         "created": time.time(),
     }
@@ -2749,6 +2784,96 @@ async def api_redeem(request):
     return aiohttp.web.json_response({"ok": True, "credits_added": credits, "new_balance": users[s["username"]]["credits"]})
 
 
+async def api_shop(request):
+    if not _current_user(request):
+        return aiohttp.web.json_response({"ok": False, "error": "Not logged in"})
+    return aiohttp.web.json_response({"ok": True, **load_shop()})
+
+
+async def api_user_deposit(request):
+    s = _current_user(request)
+    if not s:
+        return aiohttp.web.json_response({"ok": False, "error": "Not logged in"})
+    body = await request.json()
+    method = str(body.get("method", "")).lower()
+    trx = str(body.get("trx_id", "")).strip().upper()
+    try:
+        amount = int(body.get("amount", 0))
+    except Exception:
+        amount = 0
+    if method not in ("bkash", "nagad"):
+        return aiohttp.web.json_response({"ok": False, "error": "Select bKash or Nagad"})
+    if amount < 1:
+        return aiohttp.web.json_response({"ok": False, "error": "Enter a valid amount"})
+    if len(trx) < 6 or len(trx) > 40 or not trx.isalnum():
+        return aiohttp.web.json_response({"ok": False, "error": "Enter a valid Transaction ID"})
+    items = load_deposits()
+    if any(d["trx_id"] == trx and d["status"] != "rejected" for d in items):
+        return aiohttp.web.json_response({"ok": False, "error": "This Transaction ID was already submitted"})
+    items.append({"id": secrets.token_hex(6), "username": s["username"], "method": method,
+                  "amount": amount, "trx_id": trx, "status": "pending", "created": time.time()})
+    save_deposits(items)
+    return aiohttp.web.json_response({"ok": True})
+
+
+async def api_user_deposits(request):
+    s = _current_user(request)
+    if not s:
+        return aiohttp.web.json_response({"ok": False, "error": "Not logged in"})
+    mine = [d for d in load_deposits() if d["username"] == s["username"]]
+    return aiohttp.web.json_response({"ok": True, "deposits": mine[::-1]})
+
+
+async def api_admin_shop(request):
+    s = _current_user(request)
+    if not s or not s.get("is_admin"):
+        return aiohttp.web.json_response({"ok": False, "error": "Unauthorized"})
+    shop = load_shop()
+    if request.method == "POST":
+        body = await request.json()
+        if "bkash" in body:
+            shop["bkash"] = str(body["bkash"]).strip()[:30]
+        if "nagad" in body:
+            shop["nagad"] = str(body["nagad"]).strip()[:30]
+        for k, v in (body.get("prices") or {}).items():
+            if k in shop["prices"]:
+                shop["prices"][k] = max(0, int(v))
+        save_shop(shop)
+    return aiohttp.web.json_response({"ok": True, **shop})
+
+
+async def api_admin_deposits(request):
+    s = _current_user(request)
+    if not s or not s.get("is_admin"):
+        return aiohttp.web.json_response({"ok": False, "error": "Unauthorized"})
+    return aiohttp.web.json_response({"ok": True, "deposits": load_deposits()[::-1]})
+
+
+async def api_admin_deposit_action(request):
+    s = _current_user(request)
+    if not s or not s.get("is_admin"):
+        return aiohttp.web.json_response({"ok": False, "error": "Unauthorized"})
+    body = await request.json()
+    did = str(body.get("id", ""))
+    action = str(body.get("action", ""))
+    items = load_deposits()
+    dep = next((d for d in items if d["id"] == did), None)
+    if not dep or dep["status"] != "pending" or action not in ("approve", "reject"):
+        return aiohttp.web.json_response({"ok": False, "error": "Deposit not found or already reviewed"})
+    if action == "approve":
+        users = load_users()
+        if dep["username"] not in users:
+            return aiohttp.web.json_response({"ok": False, "error": "User not found"})
+        users[dep["username"]]["credits"] = users[dep["username"]].get("credits", 0) + int(dep["amount"])
+        save_users(users)
+        dep["status"] = "approved"
+    else:
+        dep["status"] = "rejected"
+    dep["reviewed"] = time.time()
+    save_deposits(items)
+    return aiohttp.web.json_response({"ok": True, "status": dep["status"]})
+
+
 async def api_start_guild(request):
     s = _current_user(request)
     if not s:
@@ -2761,11 +2886,14 @@ async def api_start_guild(request):
         return aiohttp.web.json_response({"ok": False, "error": "Guild / Clan ID is required"})
     if bot_state.creating:
         return aiohttp.web.json_response({"ok": False, "error": "Another squad launch is already in progress. Wait a moment and retry."})
+    if count not in (1, 2, 3, 4):
+        return aiohttp.web.json_response({"ok": False, "error": "Invalid squad size"})
+    cost = int(load_shop()["prices"][str(count)])
     users = load_users()
     u = users.get(s["username"])
-    if not u or u.get("credits", 0) < count:
-        return aiohttp.web.json_response({"ok": False, "error": f"Insufficient credits (Need {count}, Have {u.get('credits', 0)})"})
-    u["credits"] -= count
+    if not u or u.get("credits", 0) < cost:
+        return aiohttp.web.json_response({"ok": False, "error": f"Insufficient balance (Need {cost}, Have {(u or {}).get('credits', 0)})"})
+    u["credits"] -= cost
     u.setdefault("guilds", []).append({
         "guild_id": guild_id,
         "clan_id": guild_id,
@@ -3845,6 +3973,13 @@ def create_web_app() -> aiohttp.web.Application:
     app.router.add_get("/api/auth/me", api_me)
     app.router.add_post("/api/user/redeem", api_redeem)
     app.router.add_post("/api/user/start_guild", api_start_guild)
+    app.router.add_get("/api/shop", api_shop)
+    app.router.add_post("/api/user/deposit", api_user_deposit)
+    app.router.add_get("/api/user/deposits", api_user_deposits)
+    app.router.add_get("/api/admin/shop", api_admin_shop)
+    app.router.add_post("/api/admin/shop", api_admin_shop)
+    app.router.add_get("/api/admin/deposits", api_admin_deposits)
+    app.router.add_post("/api/admin/deposit/action", api_admin_deposit_action)
     app.router.add_post("/api/user/change_password", api_change_password)
     app.router.add_get("/api/user/squad_info", api_squad_info)
     app.router.add_get("/api/user/history", api_history)

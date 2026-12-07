@@ -699,7 +699,7 @@ button.dtl-btn.accent{background:rgba(226,192,109,.12)!important;border-color:rg
         <div class="tb-pill pro-badge" aria-label="PRO badge"><i class="fa-solid fa-crown pro-mark" aria-hidden="true"></i><span>PRO</span></div>
     </div>
     <div class="tb-right">
-        <div class="tb-pill"><i class="fa-solid fa-coins"></i><span id="credits-value">0</span> credits</div>
+        <div class="tb-pill"><i class="fa-solid fa-coins"></i>৳<span id="credits-value">0</span></div>
         <button class="tb-avatar" id="tb-avatar" onclick="toggleAvatarMenu()">U</button>
     </div>
 </div>
@@ -718,8 +718,8 @@ button.dtl-btn.accent{background:rgba(226,192,109,.12)!important;border-color:rg
             <div class="bb-left">
                 <div class="bb-ic"><i class="fa-solid fa-cart-shopping"></i></div>
                 <div>
-                    <div class="bb-title">Buy Credits</div>
-                    <div class="bb-sub"><span><b>Basic</b> $1.00</span><span><b>Premium</b> $20.00</span></div>
+                    <div class="bb-title">Deposit (bKash / Nagad)</div>
+                    <div class="bb-sub"><span>Add balance to buy bots</span></div>
                 </div>
             </div>
             <i class="fa-solid fa-chevron-down bb-arrow"></i>
@@ -796,6 +796,25 @@ button.dtl-btn.accent{background:rgba(226,192,109,.12)!important;border-color:rg
         </div>
     </div>
 
+    <!-- DEPOSIT -->
+    <div class="tab-page" id="page-deposit">
+        <div class="card">
+            <div class="card-head"><div class="card-ic"><i class="fa-solid fa-wallet"></i></div><div class="card-title">Deposit</div></div>
+            <div class="field" style="margin-bottom:12px"><label>Method</label>
+                <select id="dp-method" onchange="updateDepositInfo()"><option value="bkash">bKash</option><option value="nagad">Nagad</option></select></div>
+            <div class="tx-row"><div class="tx-info"><div class="tx-title" id="dp-number">—</div>
+                <div class="tx-time">এই নাম্বারে Send Money করুন, তারপর নিচে Transaction ID দিন</div></div></div>
+            <div class="field" style="margin:12px 0"><label>Amount (৳)</label><input id="dp-amount" type="number" min="1" placeholder="Amount sent"></div>
+            <div class="field" style="margin-bottom:12px"><label>Transaction ID</label><input id="dp-trx" type="text" placeholder="e.g. 8N7A6D5E4C" style="text-transform:uppercase"></div>
+            <button class="launch-btn" onclick="submitDeposit()"><i class="fa-solid fa-paper-plane"></i> Submit</button>
+            <div id="dp-msg" class="msg"></div>
+        </div>
+        <div class="card">
+            <div class="card-head"><div class="card-ic"><i class="fa-solid fa-list"></i></div><div class="card-title">My Deposits</div></div>
+            <div id="dp-list"></div>
+        </div>
+    </div>
+
     <!-- COUPONS -->
     <div class="tab-page" id="page-coupons">
         <div class="card">
@@ -829,7 +848,7 @@ button.dtl-btn.accent{background:rgba(226,192,109,.12)!important;border-color:rg
             </div>
             <div class="tx-row">
                 <div class="tx-ic out"><i class="fa-solid fa-coins"></i></div>
-                <div class="tx-info"><div class="tx-title">Credits Balance</div><div class="tx-time">1 credit = 1 bot</div></div>
+                <div class="tx-info"><div class="tx-title">Balance (৳)</div><div class="tx-time">Deposit to add balance</div></div>
                 <div class="tx-amt out" id="acc-credits">0</div>
             </div>
         </div>
@@ -854,6 +873,7 @@ button.dtl-btn.accent{background:rgba(226,192,109,.12)!important;border-color:rg
 <!-- Bottom nav — no Transfer -->
 <nav class="nav">
     <button class="nav-btn active" data-tab="home" onclick="switchTab('home',this)"><i class="fa-solid fa-house"></i>Home</button>
+    <button class="nav-btn" data-tab="deposit" onclick="switchTab('deposit',this)"><i class="fa-solid fa-wallet"></i>Deposit</button>
     <button class="nav-btn" data-tab="coupons" onclick="switchTab('coupons',this)"><i class="fa-solid fa-ticket"></i>Coupons</button>
     <button class="nav-btn" data-tab="history" onclick="switchTab('history',this)"><i class="fa-solid fa-clock-rotate-left"></i>History</button>
     <button class="nav-btn" data-tab="account" onclick="switchTab('account',this)"><i class="fa-solid fa-user-gear"></i>Account</button>
@@ -974,6 +994,32 @@ function switchTab(name, btn){
     if(pg) pg.classList.add("active");
     if(name === "history") loadHistory();
     if(name === "account") loadMe();
+    if(name === "deposit") loadDeposit();
+}
+
+let shop = {bkash:"", nagad:"", prices:{"1":1,"2":2,"3":3,"4":4}};
+function costFor(n){ return shop.prices[String(n)]; }
+function updateDepositInfo(){
+    const m = document.getElementById("dp-method").value;
+    document.getElementById("dp-number").innerText = (m === "bkash" ? "bKash: " : "Nagad: ") + (shop[m] || "not set");
+}
+async function loadShop(){
+    try{ const d = await (await fetch("/api/shop")).json(); if(d.ok){ shop = d; updateLaunchButton(); updateDepositInfo(); } }catch(e){}
+}
+async function loadDeposit(){
+    await loadShop();
+    try{
+        const d = await (await fetch("/api/user/deposits")).json();
+        const col = {approved:"#4ade80", rejected:"#f87171", pending:"#fbbf24"};
+        document.getElementById("dp-list").innerHTML = (d.deposits||[]).map(x=>`<div class="tx-row"><div class="tx-info"><div class="tx-title">${x.method} · ৳${x.amount}</div><div class="tx-time">${String(x.trx_id).replace(/</g,"")} · ${new Date(x.created*1000).toLocaleString()}</div></div><div class="tx-amt" style="color:${col[x.status]}">${x.status}</div></div>`).join("") || '<div class="tx-time">No deposits yet</div>';
+    }catch(e){}
+}
+async function submitDeposit(){
+    const msg = document.getElementById("dp-msg");
+    const body = {method:document.getElementById("dp-method").value, amount:parseInt(document.getElementById("dp-amount").value,10), trx_id:document.getElementById("dp-trx").value};
+    const d = await (await fetch("/api/user/deposit", {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(body)})).json();
+    msg.innerText = d.ok ? "Submitted. Admin approve করলে ব্যালেন্সে যোগ হবে." : d.error;
+    if(d.ok){ document.getElementById("dp-trx").value=""; document.getElementById("dp-amount").value=""; loadDeposit(); }
 }
 
 async function loadMe(){
@@ -989,23 +1035,25 @@ async function loadMe(){
         document.getElementById("acc-credits").innerText = d.credits;
         document.getElementById("avatar-uname").innerText = "@" + d.username;
         updateLaunchButton();
+        loadShop();
     }catch(e){ location.href = "/"; }
 }
 
 function updateLaunchButton(){
     const count = parseInt(document.getElementById("g-count").value, 10) || 1;
-    document.getElementById("g-cost").innerText = count + " credit" + (count > 1 ? "s" : "");
+    const cost = costFor(count);
+    document.getElementById("g-cost").innerText = "৳" + cost;
     const btn = document.getElementById("launch-btn");
     const txt = document.getElementById("launch-text");
     if(btn.dataset.loading === "true") return;
-    if(me.credits >= count){
+    if(me.credits >= cost){
         btn.disabled = false;
         btn.classList.remove("insufficient");
         txt.innerText = "Launch Guild";
     } else {
         btn.disabled = true;
         btn.classList.add("insufficient");
-        txt.innerText = "Insufficient Credits (Need " + count + ", Have " + me.credits + ")";
+        txt.innerText = "Insufficient Balance (Need ৳" + cost + ", Have ৳" + me.credits + ")";
     }
 }
 
@@ -2012,7 +2060,7 @@ async function launchGroup(){
     const count = parseInt(document.getElementById("g-count").value, 10);
     const region = document.getElementById("g-region").value;
     if(!clan){ toast("Enter Clan ID", "error"); return; }
-    if(me.credits < count){ toast("Not enough credits", "error"); return; }
+    if(me.credits < costFor(count)){ toast("Not enough balance", "error"); return; }
 
     const launchButton = document.getElementById("launch-btn");
     launchButton.dataset.loading = "true";
@@ -2022,7 +2070,7 @@ async function launchGroup(){
 
     document.getElementById("lm-region").innerText = region;
     document.getElementById("lm-clan").innerText = clan;
-    document.getElementById("lm-cost").innerText = count + " credit" + (count > 1 ? "s" : "");
+    document.getElementById("lm-cost").innerText = "৳" + costFor(count);
     document.getElementById("lm-foot-btn").innerText = "Launching...";
     _renderLaunchProgress({step: 1, done: 0, total: count, stage_text: `Connecting to ${region} guest server...`}, count);
 
@@ -2177,7 +2225,7 @@ document.addEventListener("click", e => {
 
 // Buy Credits → Telegram
 function openBuyCredits(){
-    window.open("https://t.me/Itz_Jahid_X", "_blank");
+    switchTab("deposit", document.querySelector('.nav-btn[data-tab="deposit"]'));
 }
 
 // Notice system

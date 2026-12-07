@@ -316,7 +316,7 @@ button.adm-sm.danger{background:rgba(248,113,113,.1)!important;border-color:rgba
 
     <div class="admin-intro"><div><div class="intro-kicker">JXE GLORY · ADMINISTRATION</div><div class="intro-title">Welcome to your control room</div><div class="intro-copy">Manage users, credits, notices, and launches from one place.</div></div><div class="admin-tools"><input id="admin-search" class="admin-search" type="search" placeholder="Search users, coupons, history…" aria-label="Search admin records"><button class="btn btn-gold" id="refresh-admin" type="button" onclick="manualRefreshAdmin()"><i class="fa-solid fa-rotate"></i> Refresh data</button></div></div>
 
-    <nav class="admin-nav" aria-label="Admin sections"><a class="active" href="#overview"><i class="fa-solid fa-chart-pie"></i>Overview</a><a href="#squads"><i class="fa-solid fa-server"></i>Live Squads</a><a href="#logs"><i class="fa-solid fa-terminal"></i>Live Logs</a><a href="#tools"><i class="fa-solid fa-wand-magic-sparkles"></i>Quick tools</a><a href="#engine"><i class="fa-solid fa-sliders"></i>Engine</a><a href="#coupons"><i class="fa-solid fa-ticket"></i>Coupons</a><a href="#users"><i class="fa-solid fa-users"></i>Users</a><a href="#history"><i class="fa-solid fa-clock-rotate-left"></i>History</a></nav>
+    <nav class="admin-nav" aria-label="Admin sections"><a class="active" href="#overview"><i class="fa-solid fa-chart-pie"></i>Overview</a><a href="#squads"><i class="fa-solid fa-server"></i>Live Squads</a><a href="#logs"><i class="fa-solid fa-terminal"></i>Live Logs</a><a href="#tools"><i class="fa-solid fa-wand-magic-sparkles"></i>Quick tools</a><a href="#engine"><i class="fa-solid fa-sliders"></i>Engine</a><a href="#shop"><i class="fa-solid fa-wallet"></i>Prices</a><a href="#deposits"><i class="fa-solid fa-money-bill-transfer"></i>Deposits</a><a href="#coupons"><i class="fa-solid fa-ticket"></i>Coupons</a><a href="#users"><i class="fa-solid fa-users"></i>Users</a><a href="#history"><i class="fa-solid fa-clock-rotate-left"></i>History</a></nav>
 
     <!-- Master Quick Controls -->
     <div class="adm-bulk-bar">
@@ -355,6 +355,26 @@ button.adm-sm.danger{background:rgba(248,113,113,.1)!important;border-color:rgba
                 <button class="btn btn-violet" style="width:100%;justify-content:center" onclick="createNotice()"><i class="fa-solid fa-plus"></i> Post Notice</button>
                 <div id="nt-resp" class="msg"></div>
             </div>
+        </div>
+
+        <div class="card" id="shop">
+            <div class="card-head"><div class="card-ic"><i class="fa-solid fa-wallet"></i></div><div class="card-title">Payment &amp; Bot Prices</div></div>
+            <div class="card-body">
+                <div class="eng-grid">
+                    <div class="field"><label>bKash Number</label><input id="sh-bkash" type="text" placeholder="01XXXXXXXXX"></div>
+                    <div class="field"><label>Nagad Number</label><input id="sh-nagad" type="text" placeholder="01XXXXXXXXX"></div>
+                    <div class="field"><label>1 Bot Price (৳)</label><input id="sh-p1" type="number" min="0"></div>
+                    <div class="field"><label>2 Bots Price (৳)</label><input id="sh-p2" type="number" min="0"></div>
+                    <div class="field"><label>3 Bots Price (৳)</label><input id="sh-p3" type="number" min="0"></div>
+                    <div class="field"><label>4 Bots Price (৳)</label><input id="sh-p4" type="number" min="0"></div>
+                </div>
+                <button class="btn btn-violet" style="width:100%;justify-content:center" onclick="saveShop()"><i class="fa-solid fa-floppy-disk"></i> Save</button>
+            </div>
+        </div>
+
+        <div class="card" id="deposits">
+            <div class="card-head"><div class="card-ic"><i class="fa-solid fa-money-bill-transfer"></i></div><div class="card-title">Deposit Requests</div></div>
+            <div class="scroll" id="deposits-box" style="max-height:340px"><div class="empty">Loading...</div></div>
         </div>
 
         <div class="card">
@@ -512,7 +532,7 @@ function showAdminContent(){
 }
 
 async function refreshAll(){
-    loadStats(); loadSquads(); loadLogs(); loadEngineSettings(); loadCoupons(); loadUsers(); loadNotices(); loadHistory();
+    loadStats(); loadSquads(); loadLogs(); loadEngineSettings(); loadCoupons(); loadUsers(); loadNotices(); loadHistory(); loadShop(); loadDeposits();
 }
 
 async function checkSession(){
@@ -915,6 +935,41 @@ document.querySelectorAll(".admin-nav a").forEach(link=>link.addEventListener("c
     link.classList.add("active");
 }));
 const refreshButton=document.getElementById("refresh-admin");
+async function loadShop(){
+    try{
+        const d = await (await fetch("/api/admin/shop")).json();
+        if(!d.ok) return;
+        document.getElementById("sh-bkash").value = d.bkash;
+        document.getElementById("sh-nagad").value = d.nagad;
+        for(const k of ["1","2","3","4"]) document.getElementById("sh-p"+k).value = d.prices[k];
+    }catch(e){}
+}
+async function saveShop(){
+    const prices = {};
+    for(const k of ["1","2","3","4"]) prices[k] = parseInt(document.getElementById("sh-p"+k).value||"0",10);
+    const r = await fetch("/api/admin/shop", {method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify({bkash:document.getElementById("sh-bkash").value, nagad:document.getElementById("sh-nagad").value, prices})});
+    const d = await r.json();
+    toast(d.ok ? "Saved" : (d.error||"Failed"), d.ok ? "success" : "error");
+}
+async function loadDeposits(){
+    try{
+        const d = await (await fetch("/api/admin/deposits")).json();
+        const box = document.getElementById("deposits-box");
+        const list = d.ok ? d.deposits : [];
+        if(!list.length){ box.innerHTML = '<div class="empty">No deposit requests</div>'; return; }
+        box.innerHTML = list.map(x=>`<div class="row"><div style="flex:1;min-width:0">
+            <div class="row-meta"><span><b>${esc(x.username)}</b></span><span>${esc(x.method)} · ৳${x.amount}</span><span>TrxID: <b>${esc(x.trx_id)}</b></span><span>${new Date(x.created*1000).toLocaleString()}</span>
+            <span style="color:${x.status==="approved"?"#4ade80":x.status==="rejected"?"#f87171":"#fbbf24"}">${x.status}</span></div></div>
+            ${x.status==="pending" ? `<div class="adm-acts"><button class="adm-sm" onclick="depositAction('${x.id}','approve')">Approve</button><button class="adm-sm danger" onclick="depositAction('${x.id}','reject')">Reject</button></div>` : ""}</div>`).join("");
+    }catch(e){}
+}
+async function depositAction(id, action){
+    const r = await fetch("/api/admin/deposit/action", {method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify({id, action})});
+    const d = await r.json();
+    toast(d.ok ? (action==="approve"?"Approved, balance added":"Rejected") : (d.error||"Failed"), d.ok?"success":"error");
+    loadDeposits(); loadUsers();
+}
+
 async function manualRefreshAdmin(){
     refreshButton.disabled=true;
     refreshButton.innerHTML='<i class="fa-solid fa-circle-notch fa-spin"></i> Refreshing';

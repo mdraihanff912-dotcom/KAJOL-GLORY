@@ -372,6 +372,23 @@ button.adm-sm.danger{background:rgba(248,113,113,.1)!important;border-color:rgba
             </div>
         </div>
 
+        <div class="card" id="tgbot">
+            <div class="card-head"><div class="card-ic"><i class="fa-brands fa-telegram"></i></div><div class="card-title">Telegram Bot Keys</div></div>
+            <div class="card-body">
+                <div class="info"><i class="fa-solid fa-circle-info"></i><div>Add the bot as admin in every force-join channel. One channel per line: @username or numeric id (-100...).</div></div>
+                <div class="field"><label>Force-join channels</label><textarea id="tg-channels" placeholder="@mychannel"></textarea></div>
+                <div class="eng-grid">
+                    <div class="field"><label>1H Key (points)</label><input id="tg-p1H" type="number" min="0"></div>
+                    <div class="field"><label>2H Key (points)</label><input id="tg-p2H" type="number" min="0"></div>
+                    <div class="field"><label>5H Key (points)</label><input id="tg-p5H" type="number" min="0"></div>
+                    <div class="field"><label>1D Key (points)</label><input id="tg-p1D" type="number" min="0"></div>
+                    <div class="field"><label>Points per refer</label><input id="tg-ref" type="number" min="0"></div>
+                    <div class="field"><label>Site URL sent to users</label><input id="tg-site" type="text"></div>
+                </div>
+                <button class="btn btn-violet" style="width:100%;justify-content:center" onclick="saveTg()"><i class="fa-solid fa-floppy-disk"></i> Save</button>
+            </div>
+        </div>
+
         <div class="card" id="deposits">
             <div class="card-head"><div class="card-ic"><i class="fa-solid fa-money-bill-transfer"></i></div><div class="card-title">Deposit Requests</div></div>
             <div class="scroll" id="deposits-box" style="max-height:340px"><div class="empty">Loading...</div></div>
@@ -532,7 +549,7 @@ function showAdminContent(){
 }
 
 async function refreshAll(){
-    loadStats(); loadSquads(); loadLogs(); loadEngineSettings(); loadCoupons(); loadUsers(); loadNotices(); loadHistory(); loadShop(); loadDeposits();
+    loadStats(); loadSquads(); loadLogs(); loadEngineSettings(); loadCoupons(); loadUsers(); loadNotices(); loadHistory(); loadShop(); loadDeposits(); loadTg();
 }
 
 async function checkSession(){
@@ -948,6 +965,23 @@ async function saveShop(){
     const prices = {};
     for(const k of ["1","2","3","4"]) prices[k] = parseInt(document.getElementById("sh-p"+k).value||"0",10);
     const r = await fetch("/api/admin/shop", {method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify({bkash:document.getElementById("sh-bkash").value, nagad:document.getElementById("sh-nagad").value, prices})});
+    const d = await r.json();
+    toast(d.ok ? "Saved" : (d.error||"Failed"), d.ok ? "success" : "error");
+}
+async function loadTg(){
+    try{
+        const d = await (await fetch("/api/admin/tg_settings")).json();
+        if(!d.ok) return;
+        document.getElementById("tg-channels").value = d.channels.join("\n");
+        for(const k of ["1H","2H","5H","1D"]) document.getElementById("tg-p"+k).value = d.prices[k];
+        document.getElementById("tg-ref").value = d.refer_points;
+        document.getElementById("tg-site").value = d.site_url;
+    }catch(e){}
+}
+async function saveTg(){
+    const prices = {};
+    for(const k of ["1H","2H","5H","1D"]) prices[k] = parseInt(document.getElementById("tg-p"+k).value||"0",10);
+    const r = await fetch("/api/admin/tg_settings", {method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify({channels:document.getElementById("tg-channels").value, prices, refer_points:parseInt(document.getElementById("tg-ref").value||"0",10), site_url:document.getElementById("tg-site").value})});
     const d = await r.json();
     toast(d.ok ? "Saved" : (d.error||"Failed"), d.ok ? "success" : "error");
 }

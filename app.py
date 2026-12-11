@@ -69,6 +69,7 @@ import StartMatch_pb2
 import reqClan_pb2
 import infoClan_pb2
 from message_ids import MESSAGE_ID_TO_NAME
+import tg_bot
 from guest_generator import AccountGenerator, build_login_and_data_payloads
 
 # ==================== CONFIGURATION ====================
@@ -563,11 +564,47 @@ def _make_session_token() -> str:
     return secrets.token_urlsafe(32)
 
 
-def _current_user(request):
+def _raw_session(request):
     token = request.cookies.get("session")
     if not token or token not in _sessions:
         return None
     return _sessions[token]
+
+
+def _expire_user_key(username: str, code: str = ""):
+    """Key ran out: wipe the balance and sign the user out of every session."""
+    users = load_users()
+    if username in users and not users[username].get("is_admin"):
+        users[username]["credits"] = 0
+        save_users(users)
+    for t in [t for t, sess in _sessions.items() if sess.get("username") == username and not sess.get("is_admin")]:
+        _sessions.pop(t, None)
+
+
+def _current_user(request):
+    """The signed-in user, only once a valid key has been entered (admins skip the key)."""
+    sess = _raw_session(request)
+    if not sess:
+        return None
+    if sess.get("is_admin"):
+        return sess
+    exp = sess.get("key_expires")
+    if not sess.get("keyed") or not exp:
+        return None
+    if time.time() >= exp:
+        tg_bot.sweep_expired(_expire_user_key)
+        _expire_user_key(sess["username"])
+        return None
+    return sess
+
+
+async def _key_expiry_loop():
+    while True:
+        try:
+            tg_bot.sweep_expired(_expire_user_key)
+        except Exception as e:
+            print(f"[KEYS] sweep error: {e}")
+        await asyncio.sleep(15)
 
 
 # ==================== TEAMS STORAGE ====================
@@ -2772,8 +2809,9 @@ async def api_login(request):
     if not user_rec or user_rec.get("password") != _hash_password(p):
         return aiohttp.web.json_response({"ok": False, "error": "Invalid credentials"})
     tok = _make_session_token()
-    _sessions[tok] = {"username": u, "is_admin": user_rec.get("is_admin", False)}
-    resp = aiohttp.web.json_response({"ok": True, "is_admin": user_rec.get("is_admin", False)})
+    is_admin = bool(user_rec.get("is_admin", False))
+    _sessions[tok] = {"username": u, "is_admin": is_admin, "keyed": False, "key_expires": None}
+    resp = aiohttp.web.json_response({"ok": True, "is_admin": is_admin, "need_key": not is_admin})
     resp.set_cookie("session", tok, max_age=86400 * 7, httponly=True)
     return resp
 
@@ -2787,9 +2825,31 @@ async def api_logout(request):
     return resp
 
 
+async def api_verify_key(request):
+    sess = _raw_session(request)
+    if not sess or sess.get("is_admin"):
+        return aiohttp.web.json_response({"ok": False, "error": "Not logged in"})
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    ok, err, expires = tg_bot.verify_or_activate(body.get("key", ""), sess["username"])
+    if not ok:
+        return aiohttp.web.json_response({"ok": False, "error": err})
+    users = load_users()
+    if sess["username"] in users:
+        users[sess["username"]]["credits"] = tg_bot.UNLIMITED_BALANCE
+        save_users(users)
+    sess["keyed"] = True
+    sess["key_expires"] = expires
+    return aiohttp.web.json_response({"ok": True, "expires_at": expires})
+
+
 async def api_me(request):
     s = _current_user(request)
     if not s:
+        if _raw_session(request):
+            return aiohttp.web.json_response({"ok": False, "need_key": True, "error": "Key required"})
         return aiohttp.web.json_response({"ok": False, "error": "Not authenticated"})
     users = load_users()
     user_rec = users.get(s["username"], {})
@@ -2799,6 +2859,7 @@ async def api_me(request):
         "is_admin": s.get("is_admin", False),
         "credits": user_rec.get("credits", 0),
         "guilds": user_rec.get("guilds", []),
+        "key_expires": s.get("key_expires"),
     })
 
 
@@ -3941,6 +4002,32 @@ async def api_admin_bulk_action(request):
     return aiohttp.web.json_response({"ok": False, "error": "Invalid bulk action"})
 
 
+async def api_admin_tg_settings(request):
+    s = _current_user(request)
+    if not s or not s.get("is_admin"):
+        return aiohttp.web.json_response({"ok": False, "error": "Unauthorized"})
+    if request.method == "POST":
+        try:
+            body = await request.json()
+            cur = tg_bot.load_settings()
+            if "channels" in body:
+                raw = body["channels"]
+                if isinstance(raw, str):
+                    raw = raw.splitlines()
+                cur["channels"] = [str(c).strip() for c in raw if str(c).strip()]
+            for k in tg_bot.DURATIONS:
+                if k in (body.get("prices") or {}):
+                    cur["prices"][k] = max(0, int(body["prices"][k]))
+            if "refer_points" in body:
+                cur["refer_points"] = max(0, int(body["refer_points"]))
+            if str(body.get("site_url") or "").strip():
+                cur["site_url"] = str(body["site_url"]).strip()
+            tg_bot.save_settings(cur)
+        except Exception as e:
+            return aiohttp.web.json_response({"ok": False, "error": str(e)})
+    return aiohttp.web.json_response({"ok": True, **tg_bot.load_settings()})
+
+
 async def api_admin_logs(request):
     s = _current_user(request)
     if not s or not s.get("is_admin"):
@@ -4009,6 +4096,9 @@ def create_web_app() -> aiohttp.web.Application:
     app.router.add_post("/api/auth/register", api_register)
     app.router.add_post("/api/auth/login", api_login)
     app.router.add_post("/api/auth/logout", api_logout)
+    app.router.add_post("/api/auth/verify_key", api_verify_key)
+    app.router.add_get("/api/admin/tg_settings", api_admin_tg_settings)
+    app.router.add_post("/api/admin/tg_settings", api_admin_tg_settings)
     app.router.add_get("/api/auth/me", api_me)
     app.router.add_post("/api/user/redeem", api_redeem)
     app.router.add_post("/api/user/start_guild", api_start_guild)
@@ -4057,6 +4147,9 @@ async def main():
     await runner.setup()
     site = aiohttp.web.TCPSite(runner, WEB_HOST, WEB_PORT)
     await site.start()
+
+    asyncio.create_task(_key_expiry_loop())
+    asyncio.create_task(tg_bot.run_bot())
 
     print_success(f"JXE BR Rank Glory Web Server Online -> http://localhost:{WEB_PORT}")
     print_info(f"User Portal      : http://localhost:{WEB_PORT}/")

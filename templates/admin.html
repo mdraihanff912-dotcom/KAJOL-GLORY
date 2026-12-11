@@ -388,7 +388,15 @@ button.adm-sm.danger{background:rgba(248,113,113,.1)!important;border-color:rgba
             <div class="card-head"><div class="card-ic"><i class="fa-brands fa-telegram"></i></div><div class="card-title">Telegram Bot Keys</div></div>
             <div class="card-body">
                 <div class="info"><i class="fa-solid fa-circle-info"></i><div>Add the bot as admin in every force-join channel. One channel per line: @username or numeric id (-100...).</div></div>
-                <div class="field"><label>Force-join channels</label><textarea id="tg-channels" placeholder="@mychannel"></textarea></div>
+                <div class="field"><label>Force-join channels (add as many as you want)</label>
+                    <div id="tg-ch-list"></div>
+                    <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px">
+                        <input id="tg-ch-chat" type="text" placeholder="@channel or -100123..." style="flex:2;min-width:140px">
+                        <input id="tg-ch-title" type="text" placeholder="Button name (optional)" style="flex:2;min-width:120px">
+                        <input id="tg-ch-link" type="text" placeholder="Invite link (private channels)" style="flex:3;min-width:160px">
+                        <button type="button" class="btn btn-violet" onclick="addChannel()"><i class="fa-solid fa-plus"></i> Add</button>
+                    </div>
+                </div>
                 <div class="eng-grid">
                     <div class="field"><label>1H Key (points)</label><input id="tg-p1H" type="number" min="0"></div>
                     <div class="field"><label>2H Key (points)</label><input id="tg-p2H" type="number" min="0"></div>
@@ -397,7 +405,7 @@ button.adm-sm.danger{background:rgba(248,113,113,.1)!important;border-color:rgba
                     <div class="field"><label>Points per refer</label><input id="tg-ref" type="number" min="0"></div>
                     <div class="field"><label>Site URL sent to users</label><input id="tg-site" type="text"></div>
                 </div>
-                <button class="btn btn-violet" style="width:100%;justify-content:center" onclick="saveTg()"><i class="fa-solid fa-floppy-disk"></i> Save</button>
+                <button class="btn btn-violet" style="width:100%;justify-content:center" onclick="saveTg()"><i class="fa-solid fa-floppy-disk"></i> Save (channels are applied when you press Save)</button>
             </div>
         </div>
 
@@ -981,11 +989,25 @@ async function saveShop(){
     const d = await r.json();
     toast(d.ok ? "Saved" : (d.error||"Failed"), d.ok ? "success" : "error");
 }
+let tgChannels = [];
+function renderChannels(){
+    const box = document.getElementById("tg-ch-list");
+    box.innerHTML = tgChannels.length ? tgChannels.map((c,i)=>`<div class="row" style="display:flex;align-items:center;gap:8px;padding:6px 0"><div style="flex:1;min-width:0"><b>${esc(c.title||c.chat)}</b> <span style="opacity:.7">${esc(c.chat)}${c.link?" · "+esc(c.link):""}</span></div><button type="button" class="adm-sm danger" onclick="removeChannel(${i})">Remove</button></div>`).join("") : '<div class="empty">No channels yet</div>';
+}
+function addChannel(){
+    const chat = document.getElementById("tg-ch-chat").value.trim();
+    if(!chat){ toast("Enter the channel @username or id","error"); return; }
+    if(tgChannels.some(c=>c.chat===chat)){ toast("Already added","error"); return; }
+    tgChannels.push({chat, title:document.getElementById("tg-ch-title").value.trim(), link:document.getElementById("tg-ch-link").value.trim()});
+    for(const id of ["tg-ch-chat","tg-ch-title","tg-ch-link"]) document.getElementById(id).value="";
+    renderChannels();
+}
+function removeChannel(i){ tgChannels.splice(i,1); renderChannels(); }
 async function loadTg(){
     try{
         const d = await (await fetch("/api/admin/tg_settings")).json();
         if(!d.ok) return;
-        document.getElementById("tg-channels").value = d.channels.join("\n");
+        tgChannels = d.channels; renderChannels();
         for(const k of ["1H","2H","5H","1D"]) document.getElementById("tg-p"+k).value = d.prices[k];
         document.getElementById("tg-ref").value = d.refer_points;
         document.getElementById("tg-site").value = d.site_url;
@@ -1017,7 +1039,7 @@ async function stopBot(){
 async function saveTg(){
     const prices = {};
     for(const k of ["1H","2H","5H","1D"]) prices[k] = parseInt(document.getElementById("tg-p"+k).value||"0",10);
-    const r = await fetch("/api/admin/tg_settings", {method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify({channels:document.getElementById("tg-channels").value, prices, refer_points:parseInt(document.getElementById("tg-ref").value||"0",10), site_url:document.getElementById("tg-site").value})});
+    const r = await fetch("/api/admin/tg_settings", {method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify({channels:tgChannels, prices, refer_points:parseInt(document.getElementById("tg-ref").value||"0",10), site_url:document.getElementById("tg-site").value})});
     const d = await r.json();
     toast(d.ok ? "Saved" : (d.error||"Failed"), d.ok ? "success" : "error");
 }

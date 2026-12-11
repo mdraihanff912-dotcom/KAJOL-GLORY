@@ -63,7 +63,63 @@ def load_settings() -> dict:
 
 
 def save_settings(s: dict):
-    _save(TG_SETTINGS_FILE, s)
+    raw = _load(TG_SETTINGS_FILE, {})
+    out = dict(s)
+    if raw.get("bot_token"):
+        out["bot_token"] = raw["bot_token"]  # never drop the saved token
+    _save(TG_SETTINGS_FILE, out)
+
+
+def get_token() -> str:
+    """Token set in the admin panel wins; TELEGRAM_BOT_TOKEN is the fallback."""
+    t = str(_load(TG_SETTINGS_FILE, {}).get("bot_token") or "").strip()
+    return t or os.environ.get("TELEGRAM_BOT_TOKEN", "").strip()
+
+
+def token_source() -> str:
+    if str(_load(TG_SETTINGS_FILE, {}).get("bot_token") or "").strip():
+        return "admin"
+    return "env" if os.environ.get("TELEGRAM_BOT_TOKEN", "").strip() else ""
+
+
+async def check_token(token: str):
+    """Returns the bot username if Telegram accepts the token, else None."""
+    try:
+        async with httpx.AsyncClient(timeout=15) as c:
+            r = await c.get(f"https://api.telegram.org/bot{token}/getMe")
+        d = r.json()
+        return (d.get("result") or {}).get("username") if d.get("ok") else None
+    except Exception:
+        return None
+
+
+async def set_token(token: str):
+    """Validates, saves and restarts the bot. Returns (ok, error_or_username)."""
+    token = token.strip()
+    if not token:
+        raw = _load(TG_SETTINGS_FILE, {})
+        raw.pop("bot_token", None)
+        _save(TG_SETTINGS_FILE, raw)
+        restart_bot()
+        return True, ""
+    name = await check_token(token)
+    if not name:
+        return False, "Telegram rejected this token"
+    raw = _load(TG_SETTINGS_FILE, {})
+    raw["bot_token"] = token
+    _save(TG_SETTINGS_FILE, raw)
+    restart_bot()
+    return True, name
+
+
+_bot_task = None
+
+
+def restart_bot():
+    global _bot_task
+    if _bot_task and not _bot_task.done():
+        _bot_task.cancel()
+    _bot_task = asyncio.create_task(run_bot())
 
 
 # ---------------- keys ----------------
@@ -285,9 +341,9 @@ async def _handle_callback(api: TgApi, cb: dict):
 
 
 async def run_bot():
-    token = os.environ.get("TELEGRAM_BOT_TOKEN", "").strip()
+    token = get_token()
     if not token:
-        print("[TG] TELEGRAM_BOT_TOKEN not set; Telegram bot disabled")
+        print("[TG] no bot token (set it in the admin panel or TELEGRAM_BOT_TOKEN); Telegram bot disabled")
         return
     api = TgApi(token)
     me = await api.call("getMe")

@@ -4023,9 +4023,14 @@ async def api_admin_tg_settings(request):
             if str(body.get("site_url") or "").strip():
                 cur["site_url"] = str(body["site_url"]).strip()
             tg_bot.save_settings(cur)
+            if "bot_token" in body:
+                ok, res = await tg_bot.set_token(str(body["bot_token"] or ""))
+                if not ok:
+                    return aiohttp.web.json_response({"ok": False, "error": res})
         except Exception as e:
             return aiohttp.web.json_response({"ok": False, "error": str(e)})
-    return aiohttp.web.json_response({"ok": True, **tg_bot.load_settings()})
+    return aiohttp.web.json_response({"ok": True, **tg_bot.load_settings(),
+                                      "token_source": tg_bot.token_source()})
 
 
 async def api_admin_logs(request):
@@ -4149,7 +4154,7 @@ async def main():
     await site.start()
 
     asyncio.create_task(_key_expiry_loop())
-    asyncio.create_task(tg_bot.run_bot())
+    tg_bot.restart_bot()
 
     print_success(f"JXE BR Rank Glory Web Server Online -> http://localhost:{WEB_PORT}")
     print_info(f"User Portal      : http://localhost:{WEB_PORT}/")

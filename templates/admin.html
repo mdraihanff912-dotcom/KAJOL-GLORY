@@ -376,6 +376,7 @@ button.adm-sm.danger{background:rgba(248,113,113,.1)!important;border-color:rgba
             <div class="card-head"><div class="card-ic"><i class="fa-brands fa-telegram"></i></div><div class="card-title">Telegram Bot Keys</div></div>
             <div class="card-body">
                 <div class="info"><i class="fa-solid fa-circle-info"></i><div>Add the bot as admin in every force-join channel. One channel per line: @username or numeric id (-100...).</div></div>
+                <div class="field"><label>Bot token <span id="tg-tok-state" style="opacity:.7"></span></label><input id="tg-token" type="password" autocomplete="off" placeholder="Paste new token to change (leave empty to keep)"></div>
                 <div class="field"><label>Force-join channels</label><textarea id="tg-channels" placeholder="@mychannel"></textarea></div>
                 <div class="eng-grid">
                     <div class="field"><label>1H Key (points)</label><input id="tg-p1H" type="number" min="0"></div>
@@ -976,14 +977,17 @@ async function loadTg(){
         for(const k of ["1H","2H","5H","1D"]) document.getElementById("tg-p"+k).value = d.prices[k];
         document.getElementById("tg-ref").value = d.refer_points;
         document.getElementById("tg-site").value = d.site_url;
+        document.getElementById("tg-tok-state").textContent = d.token_source==="admin" ? "(set in panel)" : d.token_source==="env" ? "(from server variable)" : "(not set)";
     }catch(e){}
 }
 async function saveTg(){
+    const tok = document.getElementById("tg-token").value.trim();
     const prices = {};
     for(const k of ["1H","2H","5H","1D"]) prices[k] = parseInt(document.getElementById("tg-p"+k).value||"0",10);
-    const r = await fetch("/api/admin/tg_settings", {method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify({channels:document.getElementById("tg-channels").value, prices, refer_points:parseInt(document.getElementById("tg-ref").value||"0",10), site_url:document.getElementById("tg-site").value})});
+    const r = await fetch("/api/admin/tg_settings", {method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify({channels:document.getElementById("tg-channels").value, prices, refer_points:parseInt(document.getElementById("tg-ref").value||"0",10), site_url:document.getElementById("tg-site").value, ...(tok ? {bot_token: tok} : {})})});
     const d = await r.json();
     toast(d.ok ? "Saved" : (d.error||"Failed"), d.ok ? "success" : "error");
+    if(d.ok){ document.getElementById("tg-token").value=""; loadTg(); }
 }
 async function loadDeposits(){
     try{

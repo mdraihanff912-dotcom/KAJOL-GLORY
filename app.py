@@ -3981,7 +3981,13 @@ async def api_admin_tg_settings(request):
                 raw = body["channels"]
                 if isinstance(raw, str):
                     raw = raw.splitlines()
-                cur["channels"] = [str(c).strip() for c in raw if str(c).strip()]
+                chans, seen = [], set()
+                for c in raw:
+                    n = tg_bot.norm_channel(c)
+                    if n and n["chat"] not in seen:
+                        seen.add(n["chat"])
+                        chans.append(n)
+                cur["channels"] = chans
             for k in tg_bot.DURATIONS:
                 if k in (body.get("prices") or {}):
                     cur["prices"][k] = max(0, int(body["prices"][k]))

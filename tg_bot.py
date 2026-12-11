@@ -8,6 +8,7 @@ import asyncio
 import json
 import os
 import random
+import re
 import string
 import time
 from typing import Optional
@@ -41,12 +42,32 @@ def _save(path, data):
 
 
 # ---------------- settings ----------------
+def norm_channel(c):
+    """A force-join channel: {chat: @username or -100 id, link: optional join link, title: label}."""
+    if isinstance(c, dict):
+        chat = str(c.get("chat") or "").strip()
+        link = str(c.get("link") or "").strip()
+        title = str(c.get("title") or "").strip()
+    else:
+        chat, link, title = str(c).strip(), "", ""
+    if not chat:
+        return None
+    if chat.startswith("https://t.me/") and not chat.startswith("https://t.me/+"):
+        chat = "@" + chat.split("/")[-1]
+    return {"chat": chat, "link": link, "title": title}
+
+
 def load_settings() -> dict:
     s = {"channels": [], "prices": {"1H": 5, "2H": 10, "5H": 20, "1D": 50},
          "refer_points": 1, "site_url": DEFAULT_SITE_URL}
     d = _load(TG_SETTINGS_FILE, {})
     if isinstance(d.get("channels"), list):
-        s["channels"] = [str(c).strip() for c in d["channels"] if str(c).strip()]
+        seen = set()
+        for c in d["channels"]:
+            n = norm_channel(c)
+            if n and n["chat"] not in seen:
+                seen.add(n["chat"])
+                s["channels"].append(n)
     for k in DURATIONS:
         try:
             if k in (d.get("prices") or {}):
@@ -218,8 +239,10 @@ class TgApi:
         return await self.call("sendMessage", **p)
 
 
-MENU = {"keyboard": [[{"text": "My Point"}, {"text": "My Key"}],
-                     [{"text": "New Key"}, {"text": "Refer"}]], "resize_keyboard": True}
+BTN_POINT, BTN_KEY, BTN_NEW, BTN_REFER = "💎 My Point", "🔑 My Key", "🆕 New Key", "🤝 Refer"
+MENU = {"keyboard": [[{"text": BTN_POINT, "style": "primary"}, {"text": BTN_KEY, "style": "success"}],
+                     [{"text": BTN_NEW, "style": "danger"}, {"text": BTN_REFER, "style": "primary"}]],
+        "resize_keyboard": True}
 
 
 def _tg_user(users: dict, uid: int) -> dict:
@@ -230,7 +253,7 @@ def _tg_user(users: dict, uid: int) -> dict:
 async def _not_joined(api: TgApi, uid: int, channels: list) -> list:
     missing = []
     for ch in channels:
-        res = await api.call("getChatMember", chat_id=ch, user_id=uid)
+        res = await api.call("getChatMember", chat_id=ch["chat"], user_id=uid)
         st = (res.get("result") or {}).get("status") if res.get("ok") else None
         member = st in ("member", "administrator", "creator") or (
             st == "restricted" and (res.get("result") or {}).get("is_member"))
@@ -241,16 +264,14 @@ async def _not_joined(api: TgApi, uid: int, channels: list) -> list:
 
 def _join_markup(channels: list) -> dict:
     rows = []
-    for ch in channels:
-        name = ch.lstrip("@")
-        if ch.startswith("http"):
-            url = ch
-        elif name.lstrip("-").isdigit():
+    for i, ch in enumerate(channels, 1):
+        name = ch["chat"].lstrip("@")
+        url = ch["link"] or (f"https://t.me/{name}" if not name.lstrip("-").isdigit() else "")
+        if not url:
             continue
-        else:
-            url = f"https://t.me/{name}"
-        rows.append([{"text": f"Join {ch}", "url": url}])
-    rows.append([{"text": "✅ Verify", "callback_data": "verify"}])
+        label = ch["title"] or (ch["chat"] if ch["chat"].startswith("@") else f"Channel {i}")
+        rows.append([{"text": f"📢 Join {label}", "url": url, "style": "primary"}])
+    rows.append([{"text": "✅ Verify", "callback_data": "verify", "style": "success"}])
     return {"inline_keyboard": rows}
 
 
@@ -258,7 +279,7 @@ async def _gate(api: TgApi, uid: int, chat_id) -> bool:
     channels = load_settings()["channels"]
     missing = await _not_joined(api, uid, channels) if channels else []
     if missing:
-        await api.send(chat_id, "আগে নিচের সব চ্যানেলে জয়েন করুন, তারপর Verify চাপুন।", _join_markup(missing))
+        await api.send(chat_id, "📢 আগে নিচের সব চ্যানেলে জয়েন করুন, তারপর ✅ Verify চাপুন।", _join_markup(missing))
         return False
     return True
 
@@ -275,11 +296,11 @@ async def _after_verified(api: TgApi, uid: int, chat_id):
         r["points"] += pts
         r["refs"] += 1
         u["rewarded"] = True
-        notify = (int(ref), f"নতুন রেফার! আপনি {pts} পয়েন্ট পেয়েছেন। মোট: {r['points']}")
+        notify = (int(ref), f"🎁 নতুন রেফার! আপনি {pts} পয়েন্ট পেয়েছেন।\n💎 মোট পয়েন্ট: {r['points']}")
     _save(TG_USERS_FILE, users)
     if notify:
         await api.send(*notify)
-    await api.send(chat_id, "ভেরিফাই সফল। মেইন মেনুতে স্বাগতম।", MENU)
+    await api.send(chat_id, "🎉 ভেরিফাই সফল! মেইন মেনুতে স্বাগতম 👇", MENU)
 
 
 async def _handle_message(api: TgApi, m: dict):
@@ -301,20 +322,23 @@ async def _handle_message(api: TgApi, m: dict):
         return
     _save(TG_USERS_FILE, users)
     if not u.get("verified"):
-        await api.send(chat_id, "শুরু করতে /start দিন।")
+        await api.send(chat_id, "👉 শুরু করতে /start দিন।")
         return
-    if text == "My Point":
-        await api.send(chat_id, f"আপনার মোট পয়েন্ট: {u['points']}\nরেফার করেছেন: {u['refs']} জন", MENU)
-    elif text == "My Key":
+    label = re.sub(r"^[^A-Za-z/]+", "", text)  # ignore the leading emoji
+    if label == "My Point":
+        await api.send(chat_id, f"💎 আপনার মোট পয়েন্ট: {u['points']}\n👥 রেফার করেছেন: {u['refs']} জন", MENU)
+    elif label == "My Key":
         k = u.get("last_key")
-        await api.send(chat_id, f"আপনার শেষ Key: {k}" if k else "আপনি এখনো কোনো Key তৈরি করেননি।", MENU)
-    elif text == "New Key":
-        rows = [[{"text": f"{k} Key", "callback_data": f"k:{k}"} for k in DURATIONS]]
-        await api.send(chat_id, "কোন Key কিনতে চান?", {"inline_keyboard": rows})
-    elif text == "Refer":
+        await api.send(chat_id, f"🔑 আপনার শেষ Key:\n{k}" if k else "😕 আপনি এখনো কোনো Key তৈরি করেননি।", MENU)
+    elif label == "New Key":
+        icons = {"1H": "⚡", "2H": "🔥", "5H": "🚀", "1D": "👑"}
+        styles = {"1H": "primary", "2H": "success", "5H": "primary", "1D": "danger"}
+        rows = [[{"text": f"{icons[k]} {k} Key", "callback_data": f"k:{k}", "style": styles[k]} for k in DURATIONS]]
+        await api.send(chat_id, "🛒 কোন Key কিনতে চান?", {"inline_keyboard": rows})
+    elif label == "Refer":
         link = f"https://t.me/{BOT_USERNAME}?start=ref{uid}"
         pts = load_settings()["refer_points"]
-        await api.send(chat_id, f"আপনার রেফার লিংক:\n{link}\n\nপ্রতি রেফারে {pts} পয়েন্ট। রেফার করেছেন: {u['refs']} জন", MENU)
+        await api.send(chat_id, f"🤝 আপনার রেফার লিংক:\n{link}\n\n🎁 প্রতি রেফারে {pts} পয়েন্ট\n👥 রেফার করেছেন: {u['refs']} জন", MENU)
 
 
 async def _handle_callback(api: TgApi, cb: dict):
@@ -329,13 +353,13 @@ async def _handle_callback(api: TgApi, cb: dict):
     users = _load(TG_USERS_FILE, {})
     u = _tg_user(users, uid)
     if not u.get("verified"):
-        await api.send(chat_id, "শুরু করতে /start দিন।")
+        await api.send(chat_id, "👉 শুরু করতে /start দিন।")
         return
     settings = load_settings()
     if data.startswith("k:") and data[2:] in DURATIONS:
         label = data[2:]
-        await api.send(chat_id, f"এই {label} Key এর দাম {settings['prices'][label]} point",
-                       {"inline_keyboard": [[{"text": "Buy Now", "callback_data": f"b:{label}"}]]})
+        await api.send(chat_id, f"🏷️ এই {label} Key এর দাম {settings['prices'][label]} point 💎",
+                       {"inline_keyboard": [[{"text": "🛍️ Buy Now", "callback_data": f"b:{label}", "style": "success"}]]})
     elif data.startswith("b:") and data[2:] in DURATIONS:
         label = data[2:]
         if not await _gate(api, uid, chat_id):
@@ -344,15 +368,17 @@ async def _handle_callback(api: TgApi, cb: dict):
         users = _load(TG_USERS_FILE, {})
         u = _tg_user(users, uid)
         if u["points"] < price:
-            await api.send(chat_id, f"পর্যাপ্ত পয়েন্ট নেই। দরকার {price}, আছে {u['points']}। Refer করে পয়েন্ট জমান।")
+            await api.send(chat_id, f"❌ পর্যাপ্ত পয়েন্ট নেই। দরকার {price}, আছে {u['points']}।\n🤝 Refer করে পয়েন্ট জমান।")
             return
         u["points"] -= price
         code = generate_key(uid, label)
         u["last_key"] = code
         _save(TG_USERS_FILE, users)
-        await api.send(chat_id, f"আপনার {label} Key: {code}\n\nসাইটে যান: {settings['site_url']}\n"
-                       "লগইন করে এই Key বসান। প্রথমবার বসালে টাইমার শুরু হবে।\n"
-                       f"বাকি পয়েন্ট: {u['points']}", MENU)
+        await api.send(chat_id, f"🎉 আপনার {label} Key তৈরি হয়েছে!\n\n🔑 {code}\n\n"
+                       "🌐 নিচের বাটনে সাইটে গিয়ে এই Key দিয়ে লগইন করুন।\n"
+                       "⏱️ প্রথমবার ব্যবহার করলে টাইমার শুরু হবে।\n"
+                       f"💎 বাকি পয়েন্ট: {u['points']}",
+                       {"inline_keyboard": [[{"text": "🌐 Open Site", "url": settings["site_url"], "style": "primary"}]]})
 
 
 async def run_bot():

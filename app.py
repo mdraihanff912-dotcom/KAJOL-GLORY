@@ -4023,14 +4023,41 @@ async def api_admin_tg_settings(request):
             if str(body.get("site_url") or "").strip():
                 cur["site_url"] = str(body["site_url"]).strip()
             tg_bot.save_settings(cur)
-            if "bot_token" in body:
-                ok, res = await tg_bot.set_token(str(body["bot_token"] or ""))
-                if not ok:
-                    return aiohttp.web.json_response({"ok": False, "error": res})
         except Exception as e:
             return aiohttp.web.json_response({"ok": False, "error": str(e)})
     return aiohttp.web.json_response({"ok": True, **tg_bot.load_settings(),
                                       "token_source": tg_bot.token_source()})
+
+
+async def api_admin_tg_bot(request):
+    """GET: bot status. POST {bot_token?, action: start|stop}: Start Bot / Stop Bot button."""
+    s = _current_user(request)
+    if not s or not s.get("is_admin"):
+        return aiohttp.web.json_response({"ok": False, "error": "Unauthorized"})
+    if request.method == "POST":
+        try:
+            body = await request.json()
+        except Exception:
+            body = {}
+        if body.get("action") == "stop":
+            tg_bot.stop_bot()
+        else:
+            tok = str(body.get("bot_token") or "").strip()
+            if tok:
+                ok, res = await tg_bot.set_token(tok)
+                if not ok:
+                    return aiohttp.web.json_response({"ok": False, "error": res})
+            elif not tg_bot.get_token():
+                return aiohttp.web.json_response({"ok": False, "error": "Enter the bot token first"})
+            else:
+                tg_bot.restart_bot()
+            for _ in range(20):
+                await asyncio.sleep(0.5)
+                if tg_bot.bot_status()["running"]:
+                    break
+            if not tg_bot.bot_status()["running"]:
+                return aiohttp.web.json_response({"ok": False, "error": "Bot did not start; check the token"})
+    return aiohttp.web.json_response({"ok": True, **tg_bot.bot_status()})
 
 
 async def api_admin_logs(request):
@@ -4104,6 +4131,8 @@ def create_web_app() -> aiohttp.web.Application:
     app.router.add_post("/api/auth/verify_key", api_verify_key)
     app.router.add_get("/api/admin/tg_settings", api_admin_tg_settings)
     app.router.add_post("/api/admin/tg_settings", api_admin_tg_settings)
+    app.router.add_get("/api/admin/tg_bot", api_admin_tg_bot)
+    app.router.add_post("/api/admin/tg_bot", api_admin_tg_bot)
     app.router.add_get("/api/auth/me", api_me)
     app.router.add_post("/api/user/redeem", api_redeem)
     app.router.add_post("/api/user/start_guild", api_start_guild)

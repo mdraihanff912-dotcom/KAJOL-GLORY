@@ -113,6 +113,21 @@ async def set_token(token: str):
 
 
 _bot_task = None
+_bot_name = None
+
+
+def bot_status() -> dict:
+    running = bool(_bot_task and not _bot_task.done() and _bot_name)
+    return {"running": running, "username": _bot_name if running else None,
+            "token_source": token_source()}
+
+
+def stop_bot():
+    global _bot_task, _bot_name
+    if _bot_task and not _bot_task.done():
+        _bot_task.cancel()
+    _bot_task = None
+    _bot_name = None
 
 
 def restart_bot():
@@ -345,9 +360,16 @@ async def run_bot():
     if not token:
         print("[TG] no bot token (set it in the admin panel or TELEGRAM_BOT_TOKEN); Telegram bot disabled")
         return
+    global _bot_name
+    _bot_name = None
     api = TgApi(token)
     me = await api.call("getMe")
-    print(f"[TG] bot online: {(me.get('result') or {}).get('username')}" if me.get("ok") else "[TG] getMe failed (check token)")
+    if me.get("ok"):
+        _bot_name = (me.get("result") or {}).get("username")
+        print(f"[TG] bot online: {_bot_name}")
+    else:
+        print("[TG] getMe failed (check token)")
+        return
     await api.call("deleteWebhook")
     offset = 0
     while True:

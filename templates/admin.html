@@ -372,6 +372,18 @@ button.adm-sm.danger{background:rgba(248,113,113,.1)!important;border-color:rgba
             </div>
         </div>
 
+        <div class="card" id="tgtoken">
+            <div class="card-head"><div class="card-ic"><i class="fa-brands fa-telegram"></i></div><div class="card-title">BOT_TOKEN</div></div>
+            <div class="card-body">
+                <div id="tg-status" class="info"><i class="fa-solid fa-circle-info"></i><div>Checking bot status...</div></div>
+                <div class="field"><label>Bot Token</label><input id="tg-token" type="password" autocomplete="off" placeholder="123456:ABC... (from BotFather)"></div>
+                <div style="display:flex;gap:8px">
+                    <button class="btn btn-violet" style="flex:1;justify-content:center" onclick="startBot()"><i class="fa-solid fa-play"></i> Start Bot</button>
+                    <button class="btn" style="flex:1;justify-content:center" onclick="stopBot()"><i class="fa-solid fa-stop"></i> Stop Bot</button>
+                </div>
+            </div>
+        </div>
+
         <div class="card" id="tgbot">
             <div class="card-head"><div class="card-ic"><i class="fa-brands fa-telegram"></i></div><div class="card-title">Telegram Bot Keys</div></div>
             <div class="card-body">
@@ -976,7 +988,30 @@ async function loadTg(){
         for(const k of ["1H","2H","5H","1D"]) document.getElementById("tg-p"+k).value = d.prices[k];
         document.getElementById("tg-ref").value = d.refer_points;
         document.getElementById("tg-site").value = d.site_url;
+        loadBotStatus();
     }catch(e){}
+}
+async function loadBotStatus(){
+    try{
+        const d = await (await fetch("/api/admin/tg_bot")).json();
+        const el = document.querySelector("#tg-status div");
+        if(!d.ok) return;
+        el.textContent = d.running ? "Bot is running: @"+d.username : (d.token_source ? "Bot is stopped. A token is saved; press Start Bot." : "No token yet. Paste it and press Start Bot.");
+    }catch(e){}
+}
+async function startBot(){
+    const tok = document.getElementById("tg-token").value.trim();
+    const r = await fetch("/api/admin/tg_bot", {method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify({action:"start", bot_token:tok})});
+    const d = await r.json();
+    toast(d.ok ? "Bot started: @"+d.username : (d.error||"Failed"), d.ok ? "success" : "error");
+    if(d.ok) document.getElementById("tg-token").value="";
+    loadBotStatus();
+}
+async function stopBot(){
+    const r = await fetch("/api/admin/tg_bot", {method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify({action:"stop"})});
+    await r.json();
+    toast("Bot stopped", "success");
+    loadBotStatus();
 }
 async function saveTg(){
     const prices = {};

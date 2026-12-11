@@ -1,0 +1,6 @@
+__pycache__/
+*.pyc
+users.json
+keys.json
+tg_users.json
+tg_settings.json

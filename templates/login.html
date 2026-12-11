@@ -108,7 +108,7 @@ async function submitForm(event){
   try{
     const response=await fetch("/api/auth/me",{credentials:"same-origin",cache:"no-store"});
     const data=await response.json();
-    if(data.ok) location.replace("/dashboard");
+    if(data.ok && !data.is_admin) location.replace("/dashboard");
     else if(data.need_key) showKeyStep();
   }catch(_){/* Keep the sign-in form available if the session check is offline. */}
 })();

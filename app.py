@@ -3748,7 +3748,7 @@ async def api_admin_login(request):
         token = _make_session_token()
         _sessions[token] = {"username": "__admin__", "is_admin": True, "created": time.time()}
         resp = aiohttp.web.json_response({"ok": True})
-        resp.set_cookie("session", token, max_age=86400, httponly=True, samesite="Lax")
+        resp.set_cookie("session", token, httponly=True, samesite="Lax")  # session cookie: gone when the browser closes
         return resp
     except Exception as e:
         return aiohttp.web.json_response({"ok": False, "error": str(e)})

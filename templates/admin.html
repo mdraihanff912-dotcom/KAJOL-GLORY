@@ -566,9 +566,10 @@ async function refreshAll(){
 
 async function checkSession(){
     try{
+        // Admin auto login is off: drop any leftover admin session so the password is asked every time.
         const r = await fetch("/api/auth/me");
         const d = await r.json();
-        if(d.ok && d.is_admin) showAdminContent();
+        if(d.ok && d.is_admin) await fetch("/api/auth/logout", {method:"POST"});
     }catch(e){}
 }
 

@@ -2780,39 +2780,26 @@ async def api_account_restart(request):
 
 
 # User Auth APIs
-async def api_register(request):
-    body = await request.json()
-    u = str(body.get("username", "")).strip().lower()
-    p = str(body.get("password", "")).strip()
-    if not u or len(p) < 4:
-        return aiohttp.web.json_response({"ok": False, "error": "Invalid username or password"})
+async def api_key_login(request):
+    """The only way in for users: an access key. No username, password or sign-up."""
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    code = str(body.get("key", "")).strip().upper()
+    ok, err, expires = tg_bot.verify_or_activate(code, code)
+    if not ok:
+        return aiohttp.web.json_response({"ok": False, "error": err})
     users = load_users()
-    if u in users:
-        return aiohttp.web.json_response({"ok": False, "error": "Username already exists"})
-    users[u] = {
-        "password": _hash_password(p),
-        "is_admin": False,
-        "credits": 0,
-        "guilds": [],
-        "created": time.time(),
-    }
+    rec = users.get(code) or {"password": _hash_password(secrets.token_hex(16)), "is_admin": False,
+                              "guilds": [], "created": time.time()}
+    rec["credits"] = tg_bot.UNLIMITED_BALANCE
+    users[code] = rec
     save_users(users)
-    return aiohttp.web.json_response({"ok": True})
-
-
-async def api_login(request):
-    body = await request.json()
-    u = str(body.get("username", "")).strip().lower()
-    p = str(body.get("password", "")).strip()
-    users = load_users()
-    user_rec = users.get(u)
-    if not user_rec or user_rec.get("password") != _hash_password(p):
-        return aiohttp.web.json_response({"ok": False, "error": "Invalid credentials"})
     tok = _make_session_token()
-    is_admin = bool(user_rec.get("is_admin", False))
-    _sessions[tok] = {"username": u, "is_admin": is_admin, "keyed": False, "key_expires": None}
-    resp = aiohttp.web.json_response({"ok": True, "is_admin": is_admin, "need_key": not is_admin})
-    resp.set_cookie("session", tok, max_age=86400 * 7, httponly=True)
+    _sessions[tok] = {"username": code, "is_admin": False, "keyed": True, "key_expires": expires}
+    resp = aiohttp.web.json_response({"ok": True, "expires_at": expires})
+    resp.set_cookie("session", tok, httponly=True, samesite="Lax")  # session cookie: not kept after the browser closes
     return resp
 
 
@@ -2823,26 +2810,6 @@ async def api_logout(request):
     resp = aiohttp.web.json_response({"ok": True})
     resp.del_cookie("session")
     return resp
-
-
-async def api_verify_key(request):
-    sess = _raw_session(request)
-    if not sess or sess.get("is_admin"):
-        return aiohttp.web.json_response({"ok": False, "error": "Not logged in"})
-    try:
-        body = await request.json()
-    except Exception:
-        body = {}
-    ok, err, expires = tg_bot.verify_or_activate(body.get("key", ""), sess["username"])
-    if not ok:
-        return aiohttp.web.json_response({"ok": False, "error": err})
-    users = load_users()
-    if sess["username"] in users:
-        users[sess["username"]]["credits"] = tg_bot.UNLIMITED_BALANCE
-        save_users(users)
-    sess["keyed"] = True
-    sess["key_expires"] = expires
-    return aiohttp.web.json_response({"ok": True, "expires_at": expires})
 
 
 async def api_me(request):
@@ -4125,10 +4092,8 @@ def create_web_app() -> aiohttp.web.Application:
     app.router.add_post("/api/clan/reset_baseline", api_clan_reset_baseline)
 
     # User & Auth APIs
-    app.router.add_post("/api/auth/register", api_register)
-    app.router.add_post("/api/auth/login", api_login)
+    app.router.add_post("/api/auth/key_login", api_key_login)
     app.router.add_post("/api/auth/logout", api_logout)
-    app.router.add_post("/api/auth/verify_key", api_verify_key)
     app.router.add_get("/api/admin/tg_settings", api_admin_tg_settings)
     app.router.add_post("/api/admin/tg_settings", api_admin_tg_settings)
     app.router.add_get("/api/admin/tg_bot", api_admin_tg_bot)

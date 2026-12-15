@@ -398,10 +398,7 @@ button.adm-sm.danger{background:rgba(248,113,113,.1)!important;border-color:rgba
                     </div>
                 </div>
                 <div class="eng-grid">
-                    <div class="field"><label>1H Key (points)</label><input id="tg-p1H" type="number" min="0"></div>
-                    <div class="field"><label>2H Key (points)</label><input id="tg-p2H" type="number" min="0"></div>
-                    <div class="field"><label>5H Key (points)</label><input id="tg-p5H" type="number" min="0"></div>
-                    <div class="field"><label>1D Key (points)</label><input id="tg-p1D" type="number" min="0"></div>
+                    <div class="field"><label>30M Key (points)</label><input id="tg-p30M" type="number" min="0"></div>
                     <div class="field"><label>Points per refer</label><input id="tg-ref" type="number" min="0"></div>
                     <div class="field"><label>Site URL sent to users</label><input id="tg-site" type="text"></div>
                 </div>
@@ -1008,7 +1005,7 @@ async function loadTg(){
         const d = await (await fetch("/api/admin/tg_settings")).json();
         if(!d.ok) return;
         tgChannels = d.channels; renderChannels();
-        for(const k of ["1H","2H","5H","1D"]) document.getElementById("tg-p"+k).value = d.prices[k];
+        for(const k of ["30M"]) document.getElementById("tg-p"+k).value = d.prices[k];
         document.getElementById("tg-ref").value = d.refer_points;
         document.getElementById("tg-site").value = d.site_url;
         loadBotStatus();
@@ -1038,7 +1035,7 @@ async function stopBot(){
 }
 async function saveTg(){
     const prices = {};
-    for(const k of ["1H","2H","5H","1D"]) prices[k] = parseInt(document.getElementById("tg-p"+k).value||"0",10);
+    for(const k of ["30M"]) prices[k] = parseInt(document.getElementById("tg-p"+k).value||"0",10);
     const r = await fetch("/api/admin/tg_settings", {method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify({channels:tgChannels, prices, refer_points:parseInt(document.getElementById("tg-ref").value||"0",10), site_url:document.getElementById("tg-site").value})});
     const d = await r.json();
     toast(d.ok ? "Saved" : (d.error||"Failed"), d.ok ? "success" : "error");

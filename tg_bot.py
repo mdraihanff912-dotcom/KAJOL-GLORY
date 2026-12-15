@@ -20,8 +20,8 @@ KEYS_FILE = os.path.join(CURRENT_DIR, "keys.json")
 TG_USERS_FILE = os.path.join(CURRENT_DIR, "tg_users.json")
 TG_SETTINGS_FILE = os.path.join(CURRENT_DIR, "tg_settings.json")
 
-UNLIMITED_BALANCE = 999_999_999
-DURATIONS = {"1H": 3600, "2H": 7200, "5H": 18000, "1D": 86400}
+STARTING_BALANCE = 4  # points a brand-new key account starts with
+DURATIONS = {"30M": 1800}
 BOT_USERNAME = os.environ.get("TELEGRAM_BOT_USERNAME", "KAJOL_GUILD_GLORY_BOT").lstrip("@")
 DEFAULT_SITE_URL = os.environ.get("SITE_URL", "https://kajol-glory.up.railway.app")
 
@@ -58,7 +58,7 @@ def norm_channel(c):
 
 
 def load_settings() -> dict:
-    s = {"channels": [], "prices": {"1H": 5, "2H": 10, "5H": 20, "1D": 50},
+    s = {"channels": [], "prices": {"30M": 5},
          "refer_points": 1, "site_url": DEFAULT_SITE_URL}
     d = _load(TG_SETTINGS_FILE, {})
     if isinstance(d.get("channels"), list):
@@ -331,8 +331,8 @@ async def _handle_message(api: TgApi, m: dict):
         k = u.get("last_key")
         await api.send(chat_id, f"🔑 আপনার শেষ Key:\n{k}" if k else "😕 আপনি এখনো কোনো Key তৈরি করেননি।", MENU)
     elif label == "New Key":
-        icons = {"1H": "⚡", "2H": "🔥", "5H": "🚀", "1D": "👑"}
-        styles = {"1H": "primary", "2H": "success", "5H": "primary", "1D": "danger"}
+        icons = {"30M": "⚡"}
+        styles = {"30M": "primary"}
         rows = [[{"text": f"{icons[k]} {k} Key", "callback_data": f"k:{k}", "style": styles[k]} for k in DURATIONS]]
         await api.send(chat_id, "🛒 কোন Key কিনতে চান?", {"inline_keyboard": rows})
     elif label == "Refer":

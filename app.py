@@ -631,13 +631,14 @@ def _invalidate_teams_memo():
     _teams_memo_time = 0.0
 
 
-def save_team_file(clan_id: str, region: str, accounts: list, group_id: Optional[str] = None) -> str:
+def save_team_file(clan_id: str, region: str, accounts: list, group_id: Optional[str] = None, owner: Optional[str] = None) -> str:
     gid = str(group_id).strip() if group_id else _next_unique_group_id(str(clan_id))
     path = os.path.join(TEAMS_DIR, f"group_{gid}.json")
     data = {
         "clan_id": str(clan_id),
         "region": str(region).upper(),
         "group_id": gid,
+        "owner": owner,
         "created_at": time.time(),
         "accounts": accounts,
     }
@@ -2331,7 +2332,7 @@ async def create_four_accounts(region: str, clan_id: str, count: int = 4, passwo
         account_group_ids = []
         for chunk_start in range(0, len(team_accounts), TEAM_SIZE):
             chunk = team_accounts[chunk_start:chunk_start + TEAM_SIZE]
-            chunk_gid = save_team_file(clan_id, region, chunk)
+            chunk_gid = save_team_file(clan_id, region, chunk, owner=owner_username)
             for _ in chunk:
                 account_group_ids.append(chunk_gid)
             _prog(f"[TEAM SAVED] Created Group {chunk_gid} ({len(chunk)} bots)")
@@ -2661,6 +2662,8 @@ async def api_account_delete(request):
     try:
         body = await request.json()
         uid = str(body.get("uid", "")).strip()
+        if not _owns_uid(request, uid):
+            return aiohttp.web.json_response({"status": "error", "ok": False, "error": "Not allowed"}, status=403)
         auth_uid = str(body.get("auth_uid", "")).strip()
         for k in (uid, auth_uid, bot_state.game_to_auth_id.get(uid), bot_state.auth_to_game_id.get(uid)):
             if not k:
@@ -2683,6 +2686,8 @@ async def api_account_refresh(request):
     try:
         body = await request.json()
         uid = str(body.get("uid", "")).strip()
+        if not _owns_uid(request, uid):
+            return aiohttp.web.json_response({"status": "error", "ok": False, "error": "Not allowed"}, status=403)
         asyncio.create_task(br_engine.refresh_account_profile(bot_state._resolve_uid(uid)))
         return aiohttp.web.json_response({"status": "ok"})
     except Exception as e:
@@ -2693,6 +2698,8 @@ async def api_account_pause(request):
     try:
         body = await request.json()
         uid = str(body.get("uid", "")).strip()
+        if not _owns_uid(request, uid):
+            return aiohttp.web.json_response({"status": "error", "ok": False, "error": "Not allowed"}, status=403)
         new_state = bot_state.toggle_pause(uid)
         return aiohttp.web.json_response({"status": "ok", "is_paused": new_state})
     except Exception as e:
@@ -2727,6 +2734,8 @@ async def api_account_restart(request):
     try:
         body = await request.json()
         uid = str(body.get("uid", "")).strip()
+        if not _owns_uid(request, uid):
+            return aiohttp.web.json_response({"status": "error", "ok": False, "error": "Not allowed"}, status=403)
         if not uid:
             return aiohttp.web.json_response({"ok": False, "error": "UID required"})
         resolved_key = bot_state._resolve_uid(uid)
@@ -2793,7 +2802,11 @@ async def api_key_login(request):
     users = load_users()
     rec = users.get(code) or {"password": _hash_password(secrets.token_hex(16)), "is_admin": False,
                               "guilds": [], "created": time.time()}
-    rec["credits"] = tg_bot.UNLIMITED_BALANCE
+    # Fixed starting balance, granted once per key. Re-login never refills it.
+    if code in users:
+        rec["credits"] = min(int(rec.get("credits", 0) or 0), tg_bot.STARTING_BALANCE)
+    else:
+        rec["credits"] = tg_bot.STARTING_BALANCE
     users[code] = rec
     save_users(users)
     tok = _make_session_token()
@@ -2971,8 +2984,38 @@ async def api_start_guild(request):
     return aiohttp.web.json_response({"ok": True, "credits_left": u["credits"]})
 
 
-async def api_teams(request):
+def _owned_teams(request) -> Optional[list]:
+    """Squads the signed-in user may see: their own (admins see all). None if not signed in."""
+    s = _current_user(request)
+    if not s:
+        return None
     teams = load_all_team_files()
+    if s.get("is_admin"):
+        return teams
+    return [t for t in teams if t.get("owner") == s["username"]]
+
+
+def _owns_uid(request, uid: str) -> bool:
+    """True if the signed-in user owns the bot account `uid` (admins own everything)."""
+    teams = _owned_teams(request)
+    if teams is None:
+        return False
+    s = _current_user(request)
+    if s and s.get("is_admin"):
+        return True
+    uid = str(uid)
+    resolved = {uid, str(bot_state.game_to_auth_id.get(uid) or ""), str(bot_state.auth_to_game_id.get(uid) or "")}
+    for t in teams:
+        for a in t.get("accounts", []):
+            if {str(a.get("uid", "")), str(a.get("account_id", ""))} & resolved:
+                return True
+    return False
+
+
+async def api_teams(request):
+    teams = _owned_teams(request)
+    if teams is None:
+        return aiohttp.web.json_response({"ok": False, "error": "Not logged in"})
     hist = _load_clan_history()
     now = time.time()
     first_sync_clans = set()
@@ -3110,6 +3153,9 @@ async def api_teams(request):
 
 
 async def api_team_delete(request):
+    sess = _current_user(request)
+    if not sess:
+        return aiohttp.web.json_response({"ok": False, "error": "Not logged in"})
     body = await request.json()
     group_id = str(body.get("group_id") or "").strip()
     clan_id = str(body.get("clan_id") or "").strip()
@@ -3123,6 +3169,8 @@ async def api_team_delete(request):
                 try:
                     with open(fp, "r", encoding="utf-8") as f:
                         d = json.load(f)
+                    if not sess.get("is_admin") and d.get("owner") != sess["username"]:
+                        continue
                     tgid = str(d.get("group_id") or d.get("clan_id") or "")
                     tcid = str(d.get("clan_id") or "")
                     if group_id:
@@ -3212,7 +3260,10 @@ async def api_team_action(request):
         if action not in ("pause", "resume", "toggle_pause", "restart"):
             return aiohttp.web.json_response({"ok": False, "error": "Invalid action"})
         target_teams = []
-        for t in load_all_team_files():
+        owned = _owned_teams(request)
+        if owned is None:
+            return aiohttp.web.json_response({"ok": False, "error": "Not logged in"})
+        for t in owned:
             tgid = str(t.get("group_id") or t.get("clan_id") or "")
             tcid = str(t.get("clan_id") or "")
             if group_id and tgid == group_id:
@@ -3278,7 +3329,7 @@ async def api_squad_info(request):
         return aiohttp.web.json_response({"ok": False, "error": "clan_id or group_id is required"})
     bots = []
     token_cache = _load_token_cache()
-    for t in load_all_team_files():
+    for t in (_owned_teams(request) or []):
         tgid = str(t.get("group_id") or t.get("clan_id") or "")
         tcid = str(t.get("clan_id") or "")
         if group_id:
@@ -3312,7 +3363,7 @@ async def api_history(request):
     u = users.get(s["username"], {})
     guilds = list(u.get("guilds", []))
     guilds.sort(key=lambda g: g.get("at", 0), reverse=True)
-    all_teams = load_all_team_files()
+    all_teams = [t for t in load_all_team_files() if t.get("owner") == s["username"] or s.get("is_admin")]
     for g in guilds:
         gid = str(g.get("clan_id") or g.get("guild_id", ""))
         g["current_bots"] = sum(len(t["accounts"]) for t in all_teams if str(t["clan_id"]) == gid)

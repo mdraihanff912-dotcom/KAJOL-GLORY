@@ -1317,21 +1317,53 @@ async def join_clan(jwt_token: str, clan_id: str, region: str = "BD", server_url
         base_url = _normalize_server_url(server_url, region)
         url = f"{base_url}/RequestJoinClan"
         hdrs = {
-            "Expect": "100-continue",
+            "Accept": "*/*",
+            "Accept-Encoding": "deflate, gzip",
             "Authorization": f"Bearer {jwt_token}",
-            "X-Unity-Version": "2018.4.12f1",
-            "X-GA": "v1 1",
-            "ReleaseVersion": "OB55",
-            "Content-Type": "application/octet-stream",
-            "User-Agent": "Dalvik/2.1.0 (Linux; U; Android 11; SM-A305F)",
+            "Content-Type": "application/x-www-form-urlencoded",
             "Host": base_url.replace("https://", "").replace("http://", "").split("/")[0],
-            "Connection": "Keep-Alive",
+            "ReleaseVersion": "OB56",
+            "User-Agent": "UnityPlayer/2018.4.12f1 (UnityWebRequest/1.0, libcurl/8.5.0-DEV)",
+            "X-GA": "v1 1",
+            "X-GA-SV": str(int(time.time())),
+            "X-Unity-Version": "2018.4.12f1",
         }
         conn = aiohttp.TCPConnector(family=socket.AF_INET)
         async with aiohttp.ClientSession(connector=conn, timeout=aiohttp.ClientTimeout(total=12)) as session:
             async with session.post(url, headers=hdrs, data=payload) as resp:
                 if resp.status == 200:
                     bot_state.log(f"[CLAN] Join Request Sent for Guild {clan_id} ({region})", "success")
+                    return True, ""
+                text = await resp.text()
+                return False, text[:100]
+    except Exception as e:
+        return False, str(e)
+
+
+async def quit_clan(jwt_token: str, clan_id: str, region: str = "BD", server_url: Optional[str] = None) -> Tuple[bool, str]:
+    try:
+        payload = _create_clan_payload(clan_id)
+        if not payload:
+            return False, "Payload construction failed"
+        base_url = _normalize_server_url(server_url, region)
+        url = f"{base_url}/QuitClan"
+        hdrs = {
+            "Accept": "*/*",
+            "Accept-Encoding": "deflate, gzip",
+            "Authorization": f"Bearer {jwt_token}",
+            "Content-Type": "application/x-www-form-urlencoded",
+            "Host": base_url.replace("https://", "").replace("http://", "").split("/")[0],
+            "ReleaseVersion": "OB56",
+            "User-Agent": "UnityPlayer/2018.4.12f1 (UnityWebRequest/1.0, libcurl/8.5.0-DEV)",
+            "X-GA": "v1 1",
+            "X-GA-SV": str(int(time.time())),
+            "X-Unity-Version": "2018.4.12f1",
+        }
+        conn = aiohttp.TCPConnector(family=socket.AF_INET)
+        async with aiohttp.ClientSession(connector=conn, timeout=aiohttp.ClientTimeout(total=12)) as session:
+            async with session.post(url, headers=hdrs, data=payload) as resp:
+                if resp.status == 200:
+                    bot_state.log(f"[CLAN] Quit Request Sent for Guild {clan_id} ({region})", "success")
                     return True, ""
                 text = await resp.text()
                 return False, text[:100]
@@ -1644,8 +1676,9 @@ async def get_payload(access_token: str, open_id: str, platform: Any, version: s
 
 async def gl_major_login(payload: bytes, login_url: str, release_version: str) -> Optional[Any]:
     url = f"{login_url.rstrip('/')}/MajorLogin"
+    host = login_url.replace("https://", "").replace("http://", "").split("/")[0] or "loginbp.ppmainecoonghj.com"
     hdrs = {
-        "Host": "loginbp.ppmainecoonghj.com",
+        "Host": host,
         "Accept": "*/*",
         "Accept-Encoding": "deflate, gzip",
         "Authorization": "Bearer ",
@@ -3757,6 +3790,41 @@ async def api_clan_reset_baseline(request):
     return aiohttp.web.json_response(data)
 
 
+async def api_clan_action(request):
+    s = _current_user(request)
+    if not s:
+        return aiohttp.web.json_response({"ok": False, "error": "Unauthorized"})
+    body = await request.json()
+    uid = str(body.get("uid") or "").strip()
+    clan_id = str(body.get("clan_id") or "").strip()
+    action = str(body.get("action") or "").strip().lower()
+    if not uid or not _owns_uid(request, uid):
+        return aiohttp.web.json_response({"ok": False, "error": "Account not found"})
+    if not clan_id or not clan_id.isdigit():
+        return aiohttp.web.json_response({"ok": False, "error": "Invalid clan_id"})
+    if action not in ("join", "quit"):
+        return aiohttp.web.json_response({"ok": False, "error": "Invalid action"})
+
+    account = bot_state.accounts.get(str(uid))
+    if not account:
+        account = bot_state.accounts.get(bot_state.auth_to_game_id.get(str(uid)))
+    if not account:
+        return aiohttp.web.json_response({"ok": False, "error": "Account is not active"})
+
+    jwt_token = str(account.get("token") or "")
+    if not jwt_token:
+        return aiohttp.web.json_response({"ok": False, "error": "Account token is unavailable"})
+    region = str(account.get("region") or "BD").upper()
+    server_url = account.get("server_url")
+    if action == "join":
+        ok, error = await join_clan(jwt_token, clan_id, region, server_url)
+    else:
+        ok, error = await quit_clan(jwt_token, clan_id, region, server_url)
+    if not ok:
+        return aiohttp.web.json_response({"ok": False, "error": error or f"{action} failed"})
+    return aiohttp.web.json_response({"ok": True, "action": action, "clan_id": clan_id})
+
+
 # Admin Panel APIs
 async def api_admin_login(request):
     try:
@@ -4147,6 +4215,7 @@ def create_web_app() -> aiohttp.web.Application:
     app.router.add_post("/api/team/delete", api_team_delete)
     app.router.add_get("/api/clan/info", api_clan_info)
     app.router.add_post("/api/clan/reset_baseline", api_clan_reset_baseline)
+    app.router.add_post("/api/clan/action", api_clan_action)
 
     # User & Auth APIs
     app.router.add_post("/api/auth/key_login", api_key_login)

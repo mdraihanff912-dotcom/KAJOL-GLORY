@@ -579,8 +579,9 @@ class GarenaClient:
 
     def major_login(self, payload: bytes, login_url: str, release_version: str, retries: int = 3) -> Optional[Dict[str, Any]]:
         url = f"{login_url.rstrip('/')}/MajorLogin"
+        host = login_url.replace("https://", "").replace("http://", "").split("/")[0] or "loginbp.ppmainecoonghj.com"
         hdrs = {
-            "Host": "loginbp.ppmainecoonghj.com",
+            "Host": host,
             "Accept": "*/*",
             "Accept-Encoding": "deflate, gzip",
             "Authorization": "Bearer ",
@@ -686,7 +687,6 @@ class GarenaClient:
             "X-GA": "v1 1",
             "X-GA-SV": str(int(time.time())),
             "X-Unity-Version": Config.UNITY_VERSION,
-            "X-EP-Counter": "1",
         }
         try:
             resp = self.session.post(url, headers=hdrs, data=payload, verify=False, timeout=10)
